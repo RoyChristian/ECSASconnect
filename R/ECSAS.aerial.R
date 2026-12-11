@@ -741,6 +741,21 @@ ecsas.build.aerial <- function(tabs, gps, watchlen, min.kn, max.kn, max.interp.s
   }
   pauses <- tabs$pauses %>% dplyr::filter(TransectID %in% transects$AerialTransectID)
 
+  # No transects left (the filters matched no aerial survey): return empty
+  # tables with the usual columns. They are all-NA logical columns, which
+  # ecsas.bind.survey.types() turns into the ship columns' own types when the
+  # two survey types are stacked. Without this the steps below fail on
+  # zero-row input (purrr::map_dfr() over nothing returns a frame with no
+  # columns at all).
+  if (nrow(transects) == 0) {
+    empty <- function(cols) {
+      as.data.frame(stats::setNames(rep(list(logical(0)), length(cols)), cols))
+    }
+    return(list(watches = empty(c(ecsas.watch.cols, ecsas.aerial.watch.cols)),
+                sightings = empty(c(ecsas.sighting.cols, ecsas.aerial.sighting.cols)),
+                gps.check = NULL))
+  }
+
   # --- 1. On-effort chunks. For each transect the bounds, in time order, are
   # its start, each pause/resume pair and its end; a chunk runs from a start
   # or resume to the next pause or the end. The positions at those bounds come
