@@ -21,7 +21,13 @@ ECSAS.extract(
   ecsas.path = NULL,
   ecsas.drive = "C:/Users/christian/Dropbox/ECSAS",
   ecsas.file = "Master ECSAS_backend v 3.31.mdb",
-  channel = NULL
+  channel = NULL,
+  survey.type = "Ship",
+  gps.dir = NULL,
+  aerial.watch.len = 30,
+  gps.min.kn = 40,
+  gps.max.kn = 200,
+  gps.max.interp.s = 600
 )
 }
 \arguments{
@@ -90,12 +96,33 @@ folder containing the ECSAS Access database. The default value is likely no
 longer useful and should be deprecated.}
 
 \item{ecsas.file}{[character, default: \sQuote{\code{"Master ECSAS_backend v
- 3.31.mdb"}}]\cr Name of the ECSAS Access database file. The default value is
+3.31.mdb"}}]\cr Name of the ECSAS Access database file. The default value is
 likely no longer useful and should be deprecated. Only used in \code{ecsas.path}
 is \code{NULL}.}
 
 \item{channel}{[optional, default: \sQuote{NULL}]\cr An existing open RODBC channel to the ECSAS database.
 Ignored if either \code{ecsas.path} or \code{ecsas.drive} and \code{ecsas.file} are provided.}
+
+\item{survey.type}{[character, default: \sQuote{\code{"Ship"}}]\cr Which surveys to
+extract: \code{"Ship"}, \code{"Aerial"} or both. With the default the
+result is exactly what earlier versions returned. See the Aerial surveys
+section.}
+
+\item{gps.dir}{[character(1), default: \sQuote{NULL}]\cr Optional folder of aerial
+GPS track files, read with \code{\link{ECSAS.load.gps}} (any mix of GPX and
+CSV, with or without a header). Used only for aerial surveys. Without it,
+or for transects it does not fully cover, aerial watches are placed from
+the transect end points in the database.}
+
+\item{aerial.watch.len}{[numeric(1), default: \sQuote{30}]\cr Length in seconds
+of the aerial watches cut from transects that have a GPS track.}
+
+\item{gps.min.kn, gps.max.kn}{[numeric(1), default: \sQuote{40}, \sQuote{200}]\cr
+Plausible aircraft ground speed in knots; GPS steps outside it are
+repaired. See \code{\link{ECSAS.check.aerial.gps}}.}
+
+\item{gps.max.interp.s}{[integer(1), default: \sQuote{600}]\cr Longest run of
+bad GPS seconds that may be interpolated.}
 }
 \value{
 By default the function will produce a data frame that contains all
@@ -137,6 +164,64 @@ CalcDurMin} where \code{CalcDurMin} is the length of the watch in minutes
 computed from start and end times. In this case, \code{WatchLenKmHow} will
 contain \code{"Dead Reckoning"}.
 }
+\section{Aerial surveys}{
+
+Aerial surveys live in their own tables (\code{tblAerial*}), and the
+database holds only each transect's two end points and the aircraft's
+position at each pause and resume. Each transect is cut at its pauses into
+on-effort stretches. Then:
+\itemize{
+\item where \code{gps.dir} gives a track covering every second of the
+transect (after \code{\link{ECSAS.check.aerial.gps}} has repaired
+stalls, bunched fixes and jumps), each stretch is cut into
+\code{aerial.watch.len}-second watches whose ends are the track's fixes
+at those seconds and whose \code{WatchLenKm} is the along-track
+distance (\code{WatchLenKmHow = "GPS track"});
+\item otherwise each stretch is one watch, placed from the transect's
+end points and pause/resume positions, its \code{WatchLenKm} the
+straight line between them (\code{WatchLenKmHow = "distGeo"}).
+}
+\code{PositionSource} says which (\code{"GPS track"} or
+\code{"Transect ends"}).
+
+Aerial rows have the ship columns, with these mappings: \code{CruiseID} is
+the \code{AerialSurveyID}; \code{CruiseNote} the survey's notes;
+\code{PlatformName} the aircraft type; \code{PlatformSpeed} (knots) and
+\code{PlatformDirDeg} are computed from the watch's ends;
+\code{ObsHeight} is the survey's nominal altitude (m); \code{TransFarEdge}
+is the survey's strip width per side (m) and \code{TransNearEdge} the
+narrower left truncation of the sides watched (m); \code{FlockID} is the
+\code{AerialObsID}; \code{Distance} is the midpoint (m) of the
+observation's distance bin after left truncation and \code{DistanceCode}
+the bin's code. Ship-only columns (platform class and activity, watch-level
+weather, which aerial surveys record per observation) are \code{NA}.
+Aerial-only columns are added: \code{SurveyType}, \code{AerialTransectID},
+\code{TransectName}, \code{StudyAreaName}, \code{DsgnName},
+\code{TransectSides}, \code{LeftTruncPort}, \code{LeftTruncStarboard},
+\code{TotalWidthKm}, \code{PositionSource} on watches, and
+\code{SurveyType}, \code{SightingObserver}, \code{Side}, \code{Posn},
+\code{BlindWidth}, \code{DistBegin}, \code{DistEnd}, \code{ObsAlt},
+\code{SightingGlare}, \code{SightingSeaState}, \code{Ice},
+\code{SightingNotes} on sightings. When both survey types are extracted,
+ship rows get \code{SurveyType = "Ship"} and \code{NA} in the other
+aerial-only columns, and \code{WatchID} becomes character in both (aerial
+watch IDs are \code{<AerialTransectID>_<stretch>_<n>}).
+
+The filters apply to aerial surveys as follows: \code{years},
+\code{cruise.ids} (matched against \code{AerialSurveyID}),
+\code{sub.program} (aerial surveys carry only the Atlantic, Quebec and
+Arctic flags) and \code{distMeth} select surveys; \code{lat}/\code{long}
+select watches by their start position, as for ships; \code{species},
+\code{intransect.only}, \code{obs.keep} and \code{obs.exclude} select
+sightings (aerial observers are recorded per sighting, not per watch).
+Observations that fall inside a pause are not on effort and are dropped.
+All aerial times are UTC.
+
+When \code{gps.dir} is given, the result carries the GPS check (the list
+\code{\link{ECSAS.check.aerial.gps}} returns) as the attribute
+\code{"aerial.gps.check"}.
+}
+
 \section{Author}{
 Christian Roy, Dave Fifield
 }

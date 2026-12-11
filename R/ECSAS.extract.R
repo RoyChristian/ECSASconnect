@@ -61,6 +61,22 @@
 #'  is \code{NULL}.
 #'@param channel \[optional, default: \sQuote{NULL}]\cr An existing open RODBC channel to the ECSAS database.
 #'  Ignored if either \code{ecsas.path} or \code{ecsas.drive} and \code{ecsas.file} are provided.
+#'@param survey.type \[character, default: \sQuote{\code{"Ship"}}]\cr Which surveys to
+#'  extract: \code{"Ship"}, \code{"Aerial"} or both. With the default the
+#'  result is exactly what earlier versions returned. See the Aerial surveys
+#'  section.
+#'@param gps.dir \[character(1), default: \sQuote{NULL}]\cr Optional folder of aerial
+#'  GPS track files, read with \code{\link{ECSAS.load.gps}} (any mix of GPX and
+#'  CSV, with or without a header). Used only for aerial surveys. Without it,
+#'  or for transects it does not fully cover, aerial watches are placed from
+#'  the transect end points in the database.
+#'@param aerial.watch.len \[numeric(1), default: \sQuote{30}]\cr Length in seconds
+#'  of the aerial watches cut from transects that have a GPS track.
+#'@param gps.min.kn,gps.max.kn \[numeric(1), default: \sQuote{40}, \sQuote{200}]\cr
+#'  Plausible aircraft ground speed in knots; GPS steps outside it are
+#'  repaired. See \code{\link{ECSAS.check.aerial.gps}}.
+#'@param gps.max.interp.s \[integer(1), default: \sQuote{600}]\cr Longest run of
+#'  bad GPS seconds that may be interpolated.
 #'
 #'@details
 #' Using the default values of \code{intransect.only = TRUE} and 
@@ -78,6 +94,62 @@
 #'CalcDurMin} where \code{CalcDurMin} is the length of the watch in minutes
 #'computed from start and end times. In this case, \code{WatchLenKmHow} will
 #'contain \code{"Dead Reckoning"}.
+#'
+#'@section Aerial surveys:
+#'  Aerial surveys live in their own tables (\code{tblAerial*}), and the
+#'  database holds only each transect's two end points and the aircraft's
+#'  position at each pause and resume. Each transect is cut at its pauses into
+#'  on-effort stretches. Then:
+#'  \itemize{
+#'    \item where \code{gps.dir} gives a track covering every second of the
+#'      transect (after \code{\link{ECSAS.check.aerial.gps}} has repaired
+#'      stalls, bunched fixes and jumps), each stretch is cut into
+#'      \code{aerial.watch.len}-second watches whose ends are the track's fixes
+#'      at those seconds and whose \code{WatchLenKm} is the along-track
+#'      distance (\code{WatchLenKmHow = "GPS track"});
+#'    \item otherwise each stretch is one watch, placed from the transect's
+#'      end points and pause/resume positions, its \code{WatchLenKm} the
+#'      straight line between them (\code{WatchLenKmHow = "distGeo"}).
+#'  }
+#'  \code{PositionSource} says which (\code{"GPS track"} or
+#'  \code{"Transect ends"}).
+#'
+#'  Aerial rows have the ship columns, with these mappings: \code{CruiseID} is
+#'  the \code{AerialSurveyID}; \code{CruiseNote} the survey's notes;
+#'  \code{PlatformName} the aircraft type; \code{PlatformSpeed} (knots) and
+#'  \code{PlatformDirDeg} are computed from the watch's ends;
+#'  \code{ObsHeight} is the survey's nominal altitude (m); \code{TransFarEdge}
+#'  is the survey's strip width per side (m) and \code{TransNearEdge} the
+#'  narrower left truncation of the sides watched (m); \code{FlockID} is the
+#'  \code{AerialObsID}; \code{Distance} is the midpoint (m) of the
+#'  observation's distance bin after left truncation and \code{DistanceCode}
+#'  the bin's code. Ship-only columns (platform class and activity, watch-level
+#'  weather, which aerial surveys record per observation) are \code{NA}.
+#'  Aerial-only columns are added: \code{SurveyType}, \code{AerialTransectID},
+#'  \code{TransectName}, \code{StudyAreaName}, \code{DsgnName},
+#'  \code{TransectSides}, \code{LeftTruncPort}, \code{LeftTruncStarboard},
+#'  \code{TotalWidthKm}, \code{PositionSource} on watches, and
+#'  \code{SurveyType}, \code{SightingObserver}, \code{Side}, \code{Posn},
+#'  \code{BlindWidth}, \code{DistBegin}, \code{DistEnd}, \code{ObsAlt},
+#'  \code{SightingGlare}, \code{SightingSeaState}, \code{Ice},
+#'  \code{SightingNotes} on sightings. When both survey types are extracted,
+#'  ship rows get \code{SurveyType = "Ship"} and \code{NA} in the other
+#'  aerial-only columns, and \code{WatchID} becomes character in both (aerial
+#'  watch IDs are \code{<AerialTransectID>_<stretch>_<n>}).
+#'
+#'  The filters apply to aerial surveys as follows: \code{years},
+#'  \code{cruise.ids} (matched against \code{AerialSurveyID}),
+#'  \code{sub.program} (aerial surveys carry only the Atlantic, Quebec and
+#'  Arctic flags) and \code{distMeth} select surveys; \code{lat}/\code{long}
+#'  select watches by their start position, as for ships; \code{species},
+#'  \code{intransect.only}, \code{obs.keep} and \code{obs.exclude} select
+#'  sightings (aerial observers are recorded per sighting, not per watch).
+#'  Observations that fall inside a pause are not on effort and are dropped.
+#'  All aerial times are UTC.
+#'
+#'  When \code{gps.dir} is given, the result carries the GPS check (the list
+#'  \code{\link{ECSAS.check.aerial.gps}} returns) as the attribute
+#'  \code{"aerial.gps.check"}.
 #'
 #'@return By default the function will produce a data frame that contains all
 #'  the pertinent information. Note that watches with no observations (the so
@@ -132,7 +204,13 @@ ECSAS.extract <-  function(species = NULL,
                            ecsas.path = NULL,
                            ecsas.drive = "C:/Users/christian/Dropbox/ECSAS", 
                            ecsas.file = "Master ECSAS_backend v 3.31.mdb",
-                           channel = NULL
+                           channel = NULL,
+                           survey.type = "Ship",
+                           gps.dir = NULL,
+                           aerial.watch.len = 30,
+                           gps.min.kn = 40,
+                           gps.max.kn = 200,
+                           gps.max.interp.s = 600
                            ) {
 
   if(!missing(intransect))
@@ -185,7 +263,24 @@ ECSAS.extract <-  function(species = NULL,
     add = coll
   )
   
+  checkmate::assert_character(survey.type, min.len = 1, any.missing = FALSE, add = coll)
+  checkmate::assert_subset(survey.type, c("Ship", "Aerial"), add = coll)
+  checkmate::assert(
+    checkmate::check_null(gps.dir),
+    checkmate::check_directory_exists(gps.dir, access = "r"),
+    add = coll
+  )
+  checkmate::assert_number(aerial.watch.len, lower = 1, add = coll)
+  checkmate::assert_number(gps.min.kn, lower = 0, add = coll)
+  checkmate::assert_number(gps.max.kn, lower = 0, add = coll)
+  checkmate::assert_count(gps.max.interp.s, positive = TRUE, add = coll)
+
   checkmate::reportAssertions(coll)
+
+  do.ship <- "Ship" %in% survey.type
+  do.aerial <- "Aerial" %in% survey.type
+  if (!is.null(gps.dir) && !do.aerial)
+    warning("ECSAS.extract: gps.dir is used only for aerial surveys; add \"Aerial\" to survey.type")
   
   # initialize various SQL sub-clauses here. Simplifies if-then-else logic below.
   intransect.selection <- ""  
@@ -426,9 +521,15 @@ ECSAS.extract <-  function(species = NULL,
                                 sep=" "),
                           sep=" ")
 
-  # Import all the tables needed
-  sightings <- RODBC::sqlQuery(ch$channel, query.sighting) %>% ensure_data_is_returned 
-  watches <- RODBC::sqlQuery(ch$channel, query.watches) %>% ensure_data_is_returned 
+  # Import all the tables needed. The ship queries run only when ship surveys
+  # are wanted; the aerial tables are read on the same channel, before it is
+  # closed.
+  if (do.ship) {
+    sightings <- RODBC::sqlQuery(ch$channel, query.sighting) %>% ensure_data_is_returned 
+    watches <- RODBC::sqlQuery(ch$channel, query.watches) %>% ensure_data_is_returned 
+  }
+  if (do.aerial)
+    aerial.tabs <- ecsas.read.aerial.tables(ch$channel)
   cruise.notes <- RODBC::sqlFetch(ch$channel, "tblCruiseNotes") %>% 
     ensure_data_is_returned %>% 
     dplyr::rename(CruiseNote = Note)
@@ -443,6 +544,7 @@ ECSAS.extract <-  function(species = NULL,
   #close connection
   if (!ch$leave.open) RODBC::odbcClose(ch$channel)
 
+  if (do.ship) {
   # Calculate watch length in km via dead reckoning if start and end positions
   # are not avail, otherwise use ellipsoid method. Note use of more accurate
   # CalcDurMin rather than the (integer) ObsLen.
@@ -487,15 +589,91 @@ ECSAS.extract <-  function(species = NULL,
     dplyr::select(FlockID, WatchID, Alpha, English, Latin, Class, Seabird, Waterbird, ObsLat,
                  ObsLong, ObsTime, Distance, DistanceCode, InTransect, Association, Behaviour,
                  FlightDir, FlySwim, Count, Age, Plumage, Sex, InGroup, GroupID)
+  } # end if (do.ship)
+
+  # Aerial surveys: select surveys, build ship-shaped watches and sightings,
+  # then apply the watch and sighting filters.
+  gps.check <- NULL
+  if (do.aerial) {
+    tr <- aerial.tabs$transects
+    # Survey-level filters, applied before the watches are built so that
+    # unwanted surveys cost nothing. Access stores Yes/No as -1/0.
+    if (!is.null(years)) {
+      yr <- lubridate::year(tr$StartDateTime)
+      tr <- tr[!is.na(yr) & yr >= min(years) & yr <= max(years), , drop = FALSE]
+    }
+    if (!is.null(cruise.ids))
+      tr <- tr[tr$AerialSurveyID %in% cruise.ids, , drop = FALSE]
+    if (!any(sub.program == "All")) {
+      # Aerial surveys have only these three sub-program flags; any other
+      # requested sub-program matches no aerial survey.
+      flags <- intersect(sub.program, c("Atlantic", "Quebec", "Arctic"))
+      keep <- rep(FALSE, nrow(tr))
+      for (f in flags) keep <- keep | (!is.na(tr[[f]]) & tr[[f]] != 0)
+      tr <- tr[keep, , drop = FALSE]
+    }
+    if (length(distMeth) != 1 || distMeth != "All")
+      tr <- tr[tr$DistMeth %in% distMeth, , drop = FALSE]
+    aerial.tabs$transects <- tr
+
+    # The GPS tracks, if a folder was given.
+    gps <- if (is.null(gps.dir)) NULL else ECSAS.load.gps(gps.dir, verbose = FALSE)
+
+    air <- ecsas.build.aerial(aerial.tabs, gps, watchlen = aerial.watch.len,
+                              min.kn = gps.min.kn, max.kn = gps.max.kn,
+                              max.interp.s = gps.max.interp.s,
+                              species.info = speciesInfo)
+    gps.check <- air$gps.check
+
+    # Watches by start position, as the ship query does in SQL. A watch with
+    # no position cannot pass the test, as in SQL.
+    air.watches <- air$watches %>%
+      dplyr::filter(!is.na(LatStart), !is.na(LongStart),
+                    LatStart >= lat[1], LatStart <= lat[2],
+                    LongStart >= long[1], LongStart <= long[2])
+    # Sightings: on a kept watch, of a wanted species, in transect if asked,
+    # and by a wanted observer.
+    air.sightings <- air$sightings %>%
+      dplyr::filter(WatchID %in% air.watches$WatchID)
+    if (!is.null(species))
+      air.sightings <- dplyr::filter(air.sightings, Alpha %in% toupper(species))
+    if (intransect.only)
+      air.sightings <- dplyr::filter(air.sightings, InTransect)
+    if (!all(is.na(obs.exclude)))
+      air.sightings <- dplyr::filter(air.sightings, !(SightingObserver %in% obs.exclude))
+    if (!all(is.na(obs.keep)))
+      air.sightings <- dplyr::filter(air.sightings, SightingObserver %in% obs.keep)
+
+    if (do.ship) {
+      # Both survey types: mark the ship rows, make WatchID one type (aerial
+      # IDs are text) and stack, reconciling column types.
+      watches <- watches %>%
+        dplyr::mutate(SurveyType = "Ship", WatchID = as.character(WatchID))
+      sightings <- sightings %>%
+        dplyr::mutate(SurveyType = "Ship", WatchID = as.character(WatchID))
+      watches <- ecsas.bind.survey.types(watches, air.watches)
+      sightings <- ecsas.bind.survey.types(sightings, air.sightings)
+    } else {
+      watches <- air.watches
+      sightings <- air.sightings
+    }
+  }
 
   # Return the final product
   if (ind.tables.only) {
-    list(watches = droplevels(watches), sightings = droplevels(sightings))
+    out <- list(watches = droplevels(watches), sightings = droplevels(sightings))
   } else {
+    # Both tables carry SurveyType when aerial surveys are included; it is the
+    # same for a watch and its sightings, so join on it too rather than
+    # getting two copies.
+    by <- intersect(c("WatchID", "SurveyType"), intersect(names(watches), names(sightings)))
     if (include.empty.watches)
-      droplevels(dplyr::left_join(watches, sightings, by = "WatchID"))
+      out <- droplevels(dplyr::left_join(watches, sightings, by = by))
     else
-      droplevels(dplyr::right_join(watches, sightings, by = "WatchID"))
+      out <- droplevels(dplyr::right_join(watches, sightings, by = by))
   }
+  # The aerial GPS check, when there was one (see ECSAS.check.aerial.gps()).
+  if (!is.null(gps.check)) attr(out, "aerial.gps.check") <- gps.check
+  out
   # End
 }
