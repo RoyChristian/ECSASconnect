@@ -29,6 +29,9 @@ test_that("the unfiltered aerial extraction is consistent", {
   expect_gt(nrow(full$watches), 0)
   expect_true(all(full$watches$SurveyType == "Aerial"))
   expect_false(anyDuplicated(full$watches$WatchID) > 0)
+  # One row per observation. 0.7.0 copied every observation with no species
+  # code once per tblSpeciesInfo row with no Alpha code (NA matched NA).
+  expect_false(anyDuplicated(full$sightings$FlockID) > 0)
   # Every sighting belongs to a watch that was returned.
   expect_true(all(full$sightings$WatchID %in% full$watches$WatchID))
 })

@@ -948,9 +948,17 @@ ecsas.build.aerial <- function(tabs, gps, watchlen, min.kn, max.kn, max.interp.s
   # but per-watch in ship ones (observer, glare, sea state) get their own
   # names, so that joining sightings to watches cannot collide with the
   # watch columns of the same meaning.
+  #
+  # Both lookups join with na_matches = "never". dplyr's default matches NA to
+  # NA, and tblSpeciesInfo has 130 rows with no Alpha code (ECSAS 4.04), so an
+  # aerial observation with no species code was copied 130 times, once per
+  # such row (0.7.0; 258 extra sightings). relationship = "many-to-one" makes
+  # a duplicated key in either lookup an error instead of more copies.
   sightings <- obs %>%
-    dplyr::left_join(dplyr::select(species.info, -dplyr::any_of("English")), by = "Alpha") %>%
-    dplyr::left_join(tabs$observers, by = c("Observer" = "ObserverID")) %>%
+    dplyr::left_join(dplyr::select(species.info, -dplyr::any_of("English")), by = "Alpha",
+                     na_matches = "never", relationship = "many-to-one") %>%
+    dplyr::left_join(tabs$observers, by = c("Observer" = "ObserverID"),
+                     na_matches = "never", relationship = "many-to-one") %>%
     dplyr::mutate(
       SurveyType = "Aerial",
       FlockID = AerialObsID,
