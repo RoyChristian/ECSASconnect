@@ -205,7 +205,13 @@ Aerial-only columns are added: \code{SurveyType}, \code{AerialTransectID},
 \code{SightingNotes} on sightings. When both survey types are extracted,
 ship rows get \code{SurveyType = "Ship"} and \code{NA} in the other
 aerial-only columns, and \code{WatchID} becomes character in both (aerial
-watch IDs are \code{<AerialTransectID>_<stretch>_<n>}).
+watch IDs are \code{<AerialTransectID>_<stretch>_<n>}). Otherwise the ship
+rows are exactly what a ship-only extraction returns: the aerial values
+take the ship columns' types. Aerial date-times are given the ship time
+zone with their clock readings kept, aerial \code{InTransect} becomes
+Access's -1/0, and whole-number aerial values become integer. A ship
+column is widened to double only where the aerial values are not whole
+numbers (\code{TransNearEdge}, say).
 
 The filters apply to aerial surveys as follows: \code{years},
 \code{cruise.ids} (matched against \code{AerialSurveyID}),
