@@ -136,6 +136,33 @@ test_that("filters apply to both survey types in one call", {
   expect_true(all(both$sightings$WatchID %in% w$WatchID))
 })
 
+test_that("ship rows of a combined extraction are what a ship-only one returns", {
+  # The same query both ways, as one table.
+  args <- list(years = 2016, lat = c(44, 48), long = c(-67, -52), ecsas.path = db)
+  ship <- suppressMessages(do.call(ECSAS.extract, args))
+  both <- suppressMessages(do.call(ECSAS.extract, c(args, list(survey.type = c("Ship", "Aerial")))))
+  expect_gt(sum(both$SurveyType == "Aerial"), 0)
+  s <- droplevels(both[both$SurveyType == "Ship", names(ship)])
+  # WatchID is the one column that must change type: aerial IDs are text.
+  expect_true(is.character(s$WatchID))
+  s$WatchID <- as.integer(s$WatchID)
+  rownames(s) <- NULL
+  rownames(ship) <- NULL
+  # Equal values (an integer column widened to double for non-whole aerial
+  # values, such as TransNearEdge, still compares equal) ...
+  expect_equal(s, ship)
+  # ... and the same clock readings in the same zone: 0.7.0-0.7.1 kept the
+  # instants and showed them in UTC, which moved every ship time of day.
+  for (v in c("Date", "StartTime", "EndTime", "ObsTime")) {
+    expect_identical(attr(s[[v]], "tzone"), attr(ship[[v]], "tzone"))
+    expect_identical(format(s[[v]]), format(ship[[v]]))
+  }
+  # Aerial InTransect in Access's Yes/No, as on the ship rows.
+  a <- both[both$SurveyType == "Aerial", ]
+  expect_true(all(a$InTransect %in% c(-1, 0, NA)))
+  expect_true(any(a$InTransect %in% -1))
+})
+
 test_that("aerial.watch.len sets the GPS watch length", {
   gps <- Sys.getenv("ECSAS_TEST_GPS_DIR")
   skip_if(gps == "" || !dir.exists(gps), "ECSAS_TEST_GPS_DIR not set to a GPS track folder")
