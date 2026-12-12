@@ -1009,34 +1009,78 @@ ecsas.aerial.sighting.cols <- c(
 
 # Stack ship and aerial rows of the same table. Shared columns can come back
 # from Access with different types in the two halves (integer against double,
-# factor against character, a Yes/No as integer against logical), which
-# bind_rows() refuses. Each shared column whose classes differ is coerced to a
-# common type first: numeric if both are numeric or logical, otherwise
-# character, turned back into a factor if the ship column was one.
+# factor against character, a Yes/No as integer against logical, POSIXct in
+# different time zones), which bind_rows() refuses or resolves in ways that
+# change the ship rows. The ship rows are what ECSAS.extract() has always
+# returned and what existing code reads, so wherever it can, the aerial column
+# is converted to the ship column's type and the ship column is left exactly
+# as a ship-only extraction gives it:
+#
+# * POSIXct: the aerial times are given the ship column's time zone, keeping
+#   their clock readings. RODBC reads Access date-times as clock readings in
+#   the session time zone, and ship code works from those readings (the time of
+#   day of StartTime, say). bind_rows() would instead keep the instants and
+#   show both halves in one zone, moving every ship clock reading by the UTC
+#   offset: 16:45 became 19:15 in America/St_Johns (ECSASconnect 0.7.0-0.7.1).
+# * integer ship column: logical aerial values become Access Yes/No, -1 for
+#   TRUE and 0 for FALSE (InTransect: TRUE would otherwise become 1, which no
+#   ship code reads as in transect); whole-number aerial values become integer.
+#   Only aerial values that are not whole numbers widen both halves to double.
+# * factor ship column, character aerial column: both become character and the
+#   result a factor again, as before.
+# * anything else: double if both are numeric or logical, otherwise character.
+#
+# @param ship,aerial Data frames, the ship and aerial rows of one table.
+# @return One data frame, ship rows first.
 ecsas.bind.survey.types <- function(ship, aerial) {
+  refactor <- character(0)
   for (col in intersect(names(ship), names(aerial))) {
     a <- ship[[col]]
     b <- aerial[[col]]
+
+    # Date-times, checked before the class test below because two POSIXct
+    # columns have identical classes even when their zones differ.
+    if (inherits(a, "POSIXct") && inherits(b, "POSIXct")) {
+      tz.a <- attr(a, "tzone")
+      if (is.null(tz.a)) tz.a <- ""
+      # force_tz() keeps each clock reading and changes the zone; "" is the
+      # session zone, which is what RODBC used for the ship half.
+      aerial[[col]] <- lubridate::force_tz(b, tzone = tz.a[1])
+      next
+    }
     if (identical(class(a), class(b))) next
-    if (inherits(a, "POSIXct") && inherits(b, "POSIXct")) next
+
     # An all-NA column on one side takes the other side's type: indexing a
     # vector with NA gives NAs of that vector's own class (factor levels,
-    # POSIXct zone and all).
+    # POSIXct zone and all). The aerial side is checked first so the ship
+    # column keeps its type whenever it can.
     if (all(is.na(b))) { aerial[[col]] <- a[rep(NA_integer_, length(b))]; next }
     if (all(is.na(a))) { ship[[col]] <- b[rep(NA_integer_, length(a))]; next }
+
+    if (is.integer(a) && (is.logical(b) || is.numeric(b))) {
+      if (is.logical(b)) {
+        # Access Yes/No: TRUE is -1, FALSE 0.
+        aerial[[col]] <- ifelse(b, -1L, 0L)
+        next
+      }
+      # Whole numbers in integer range fit the ship column as they are.
+      whole <- is.na(b) | (b == round(b) & abs(b) <= .Machine$integer.max)
+      if (all(whole)) {
+        aerial[[col]] <- as.integer(b)
+        next
+      }
+    }
+
     num <- function(x) is.numeric(x) || is.logical(x)
     if (num(a) && num(b)) {
       ship[[col]] <- as.numeric(a)
       aerial[[col]] <- as.numeric(b)
     } else {
-      was.factor <- is.factor(a)
+      if (is.factor(a)) refactor <- c(refactor, col)
       ship[[col]] <- as.character(a)
       aerial[[col]] <- as.character(b)
-      if (was.factor) attr(ship, "refactor") <- c(attr(ship, "refactor"), col)
     }
   }
-  refactor <- attr(ship, "refactor")
-  attr(ship, "refactor") <- NULL
   out <- dplyr::bind_rows(ship, aerial)
   for (col in refactor) out[[col]] <- factor(out[[col]])
   out
